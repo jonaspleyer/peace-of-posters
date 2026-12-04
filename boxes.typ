@@ -20,12 +20,6 @@
   (dist, without-spacing)
 }
 
-#let _calculate-vertical-distance-to-page-end(m-loc, spacing) = {
-  // Get position of end of page
-  pt.at("heading-text-args", default: (:))
-  100% - m-loc.y - spacing
-}
-
 // We have two boxes b1 and b2 and want to know if they will
 // intersect if we increase the vertical size of box b1 while
 // leaving the beginning position intact.
@@ -39,7 +33,7 @@
   // do not intersect, they will never intersect when stretching the box
   // [-----]
   //         [-----]
-  if not ((b1l.at("x") <= b2r.at("x")) and (b2l.at("x") <= b1r.at("x"))) {
+  if not ((b1l.at("x") < b2r.at("x")) and (b2l.at("x") < b1r.at("x"))) {
     return false
   }
 
@@ -52,7 +46,7 @@
   //      [----]
   let filt2 = p.at("y") < q.at("y")
   let filt3 = b1-right.location().page() == b2-left.location().page()
-  filt1 and filt2
+  filt1 and filt2 and filt3
 }
 
 #let gen-label-left(box-counter) = label("COLUMN-BOX-LEFT-" + str(box-counter))
@@ -63,7 +57,7 @@
   box-function,
   spacing: 1.2em,
   ..r,
-) = context {
+) = layout(size => context {
   // Get current y location
   let m-loc = here().position()
   let b1 = query(label("COLUMN-BOX-LEFT"))
@@ -74,43 +68,89 @@
     query(gen-label-right(box-counter)).first(),
   )
 
+  let resolved-spacing = if type(spacing) == length {
+    spacing.to-absolute()
+  } else if type(spacing) == ratio {
+    if page.height == auto { 0pt } else { spacing * page.height }
+  } else if type(spacing) == relative {
+    spacing.length.to-absolute() + (
+      if spacing.ratio == 0% or page.height == auto {
+        0pt
+      } else {
+        spacing.ratio * page.height
+      }
+    )
+  } else {
+    0pt
+  }
+
   let target = b1
     .zip(b2)
     .map(b => {
       let (c-box, c-box-end) = b
       let c-loc = c-box.location().position()
       let filt = _boxes-would-intersect(cb.at(0), cb.at(1), c-box, c-box-end)
-      let (dist, dist-without-spacing) = _calculate-vertical-distance(m-loc, c-box, spacing)
+      let (dist, dist-without-spacing) = _calculate-vertical-distance(m-loc, c-box, resolved-spacing)
       (dist, filt, dist-without-spacing)
     })
     .filter(dist-filt => { dist-filt.at(1) and dist-filt.at(2) > 0.0mm })
     .sorted(key: dist-filt => { dist-filt.at(2) })
 
-  let bottom-margin = {
-    if type(page.margin) == dictionary {
-      page.margin.at("bottom", 
-      default: page.margin.at("y", 
-        default: page.margin.at("rest", default: 0pt)
-        )
-      )
-    } else if type(page.margin) == relative {
-      page.margin
-    } else { // page.margin == auto
-       2.5/21 * calc.min(page.height, page.width) // according to docs
+  let raw-bottom-margin = if type(page.margin) == dictionary {
+    page.margin.at(
+      "bottom",
+      default: page.margin.at(
+        "y",
+        default: page.margin.at("rest", default: auto),
+      ),
+    )
+  } else {
+    page.margin
+  }
+
+  let bottom-margin = if raw-bottom-margin == auto {
+    if page.width == auto or page.height == auto {
+      0pt
+    } else {
+      2.5 / 21 * calc.min(page.height, page.width) // according to docs
     }
+  } else if type(raw-bottom-margin) == length {
+    raw-bottom-margin.to-absolute()
+  } else if type(raw-bottom-margin) == ratio {
+    if page.height == auto { 0pt } else { raw-bottom-margin * page.height }
+  } else if type(raw-bottom-margin) == relative {
+    raw-bottom-margin.length.to-absolute() + (
+      if raw-bottom-margin.ratio == 0% or page.height == auto {
+        0pt
+      } else {
+        raw-bottom-margin.ratio * page.height
+      }
+    )
+  } else {
+    0pt
   }
 
   // If we found a target, expand towards this target
   let dist = if target.len() > 0 {
     target.first().at(0)
     // Else determine the end of the page
+  } else if page.height != auto {
+    page.height - bottom-margin - m-loc.y
   } else {
-    let pl = _state-poster-layout.at(here())
-    let height = page.height - bottom-margin
-    height - m-loc.y
+    auto
   }
-  box-function(..r, height: dist)
-}
+
+  if dist == auto {
+    box-function(..r)
+  } else {
+    let natural-height = measure(width: size.width, box-function(..r)).height
+    if dist > natural-height {
+      box-function(..r, height: dist)
+    } else {
+      box-function(..r)
+    }
+  }
+})
 
 // A common box that makes up all other boxes
 #let common-box(
@@ -193,7 +233,7 @@
   let body-box-args = body-box-args
   if body-box-args == none {
     body-box-args = pt.at("body-box-args", default: (:))
-    if heading == none {
+    if heading != none {
       body-box-args = pt.at("body-box-args-with-heading", default: body-box-args)
     }
   }
@@ -202,7 +242,7 @@
   let body-text-args = body-text-args
   if body-text-args == none {
     body-text-args = pt.at("body-text-args", default: (:))
-    if heading == none {
+    if heading != none {
       body-text-args = pt.at("body-text-args-with-heading", default: body-text-args)
     }
   }
@@ -300,7 +340,6 @@
   institutes-size: none,
   keywords-size: none,
 ) = context {
-  let text-relative-width = text-relative-width
   /// Get theme and layout state
   let pt = _state-poster-theme.get()
   let pl = _state-poster-layout.get()
@@ -338,11 +377,6 @@
     }
   ]
 
-  /// Expand to full width of no image is specified
-  if logo == none {
-    text-relative-width = 100%
-  }
-
   let title-box-args = pt.at(
     "title-box-args",
     default: pt.at("heading-box-args", default: ()),
@@ -361,10 +395,14 @@
     heading: [
       #background
       #v(-measure(background).height)
-      #stack(dir: ltr, box(text-content, width: text-relative-width), align(right, box(
-        logo,
-        width: 100% - spacing - text-relative-width,
-      )))
+      #if logo == none {
+        box(text-content, width: 100%)
+      } else {
+        stack(dir: ltr, box(text-content, width: text-relative-width), align(right, box(
+          logo,
+          width: 100% - spacing - text-relative-width,
+        )))
+      }
     ],
     heading-box-args: title-box-args,
     heading-text-args: title-text-args,
