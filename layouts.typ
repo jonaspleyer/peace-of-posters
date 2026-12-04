@@ -106,7 +106,7 @@
   // Set default text size
   set text(size: args
     .named()
-    .at("body-size", default: layout.at("body-size", default: layout-a0.at("spacing"))))
+    .at("body-size", default: layout.at("body-size", default: layout-a0.at("body-size"))))
 
   // Set spacing between blocks.
   // We also want to adjust the gutter between columns
